@@ -2,38 +2,36 @@
 
 **Team:** Epoch Zero  
 **Repository:** [https://github.com/jayesh-durge/BriefReady](https://github.com/jayesh-durge/BriefReady)  
-**Last Verified State:** Documentation baseline only (no runtime code, `package.json`, or tests committed yet).
+**Last Verified State:** Backend, Hugging Face AI pipeline, `Zod` validation, source evidence verification, duplicate suppression, streaming STT adapter, REST/WebSocket APIs, and 13 automated reliability tests implemented on `kamal/backend-ai`. Frontend & Chrome Extension remain pending.
 
 ---
 
 ## 1. Feature Status Summary
 
 ### Implemented (Verified in Repository)
-- Git repository initialization (`main` branch).
-- Documentation baseline:
-  - `README.md`
-  - `docs/ARCHITECTURE.md`
-  - `docs/TEAM_WORK_DISTRIBUTION.md`
-  - `docs/DEVELOPMENT_ROADMAP.md`
+- Git repository initialization (`main`, `kamal/backend-ai`).
+- Documentation baseline & backend API guide (`README.md`, `docs/ARCHITECTURE.md`, `docs/BACKEND_API.md`, `docs/TEAM_WORK_DISTRIBUTION.md`, `docs/DEVELOPMENT_ROADMAP.md`).
+- **Backend & AI Pipeline (`backend/`):**
+  - Node.js + TypeScript Express REST API & WebSocket server (`/api/*`, `/ws/transcription`).
+  - Hugging Face Inference Providers LLM integration (`HuggingFaceService`) with configurable `HF_MODEL` and timeout handling.
+  - `Zod` structured output & request validation (`aiSchemas.ts`).
+  - Source evidence verification & conflict detection (`SourceEvidenceService`).
+  - Duplicate clarification question suppression (`DuplicateSuppressionService`).
+  - Human-in-the-loop approval & `ProjectBrief` management (`ScopeDecisionService`).
+  - Consent-gated streaming STT adapter (`TranscriptionService`: `DeepgramStreamingClient` + `mock` mode).
+  - 13 passing automated reliability & integration tests (`npm test`).
 
 ### Partially Implemented
-- *None* (application implementation has not started yet).
+- *None* (frontend and extension layers are awaiting Teammate 2 implementation; product spec artifacts awaiting Teammate 1).
 
 ### Pending / Planned Features
-All product capabilities below are **planned** and remain **Not Started**:
-
 | Category | Feature | Primary Owner | Priority |
 | --- | --- | --- | --- |
-| **Product Spec** | Requirement categories (`Confirmed`, `Unclear`, `Missing`), question priorities, brief schema, sample client requests | Keshava Kathane | P0 |
-| **Backend Core** | Node.js + TypeScript service, session & open scope decision APIs, `.env.example` | Kamal Hariramani | P0 |
-| **AI & Validation** | Hugging Face LLM integration, `Zod` schema validation, source quote verification | Kamal Hariramani | P0 |
+| **Product Spec** | Requirement categories (`Confirmed`, `Unclear`, `Missing`), question priorities, sample client requests | Keshava Kathane | P0 |
 | **Web App MVP** | React + Vite + TypeScript app, pasted client-request review, evidence viewer, editable brief & deliverables checklist | Jayesh Durge | P0 |
-| **Chrome Extension** | Google Meet side panel UI, explicit participant consent gate, live transcript & question display | Jayesh Durge | P0 |
-| **Live Transcription** | Streaming Speech-to-Text integration, finalized segment ordering, session lifecycle | Kamal Hariramani | P0 |
+| **Chrome Extension** | Google Meet side panel UI, explicit participant consent gate, live audio capture, live transcript & question display | Jayesh Durge | P0 |
 | **Integration** | Unified Web App + Chrome Extension + Backend state sync, loading/error/recovery states | Jayesh Durge & Kamal Hariramani | P1 |
-| **Reliability** | Duplicate question suppression, conflicting/vague hold, API timeout & STT disconnect recovery | Kamal Hariramani | P1 |
-| **Testing** | Reliability test suite covering 6 key edge cases + end-to-end verification | Kamal Hariramani & Keshava Kathane | P1 |
-| **Demo & Polish** | Hackathon demo script, UI/accessibility polish, documentation sync with real scripts | Keshava Kathane & Jayesh Durge | P1 / P2 |
+| **Demo & Polish** | Hackathon demo script, UI/accessibility polish, live end-to-end rehearsal with real HF/Deepgram keys | Keshava Kathane & Jayesh Durge | P1 / P2 |
 
 ---
 

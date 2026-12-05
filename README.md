@@ -4,7 +4,7 @@
 
 **Team:** Epoch Zero  
 **Repository:** [https://github.com/jayesh-durge/BriefReady](https://github.com/jayesh-durge/BriefReady)  
-**Repository Status:** Initialized (Documentation baseline created; application code not yet committed)
+**Repository Status:** Backend (`backend/`), AI/Validation Pipeline, Live STT Adapter & Reliability Tests Implemented (`kamal/backend-ai`); Frontend & Chrome Extension Planned
 
 ---
 
@@ -39,7 +39,7 @@
 During client discovery calls or initial project chats, clients often describe what they want in high-level, ambiguous terms. BriefReady Live aims to listen to live meetings (with explicit participant permission) or review pasted client requests, surface high-impact clarification questions while the client is still on the call, verify every AI suggestion against exact transcript quotes, and require explicit freelancer approval before updating the official project brief.
 
 > [!NOTE]
-> **Repository Truth Notice:** At the time of writing, `https://github.com/jayesh-durge/BriefReady.git` contains no application source code, `package.json` files, or build artifacts yet. This README accurately separates the verified current state (**documentation baseline only**) from the **planned implementation** described in the project proposal.
+> **Repository Truth Notice:** The **Node.js + TypeScript backend** (`backend/`), including Hugging Face LLM integration, `Zod` validation, source evidence verification, duplicate suppression, streaming Speech-to-Text (`Deepgram` + `mock`), REST/WebSocket APIs, and 13 automated reliability tests, is implemented and verified. The **React/Vite frontend** and **Google Meet Chrome Extension** remain planned and are not yet committed.
 
 ---
 
@@ -70,27 +70,27 @@ BriefReady Live helps freelancers **clarify scope in real time during client cal
 
 ### Implemented Features (Verified in Repository)
 
-- Initial repository setup and project documentation (`README.md` and `docs/` planning specifications).
-- *No frontend, Chrome Extension, backend, transcription, or AI code is currently implemented in the repository.*
+- **Backend API & Session Management (`backend/`):** Express REST API + WebSocket streaming server managing sessions, ordered finalized transcript segments, open scope decisions, and `ProjectBrief` updates.
+- **Hugging Face LLM Integration (`HuggingFaceService`):** Connects to Hugging Face Inference Providers (`https://router.huggingface.co/v1/chat/completions`) with configurable `HF_MODEL`, server-only `HF_API_TOKEN`, timeouts, and retryable error handling.
+- **Zod Structured Output Validation (`aiSchemas.ts`):** Validates AI responses, enum fields, evidence objects, and API request payloads.
+- **Source Evidence Verification & Conflict Guard (`SourceEvidenceService`):** Verifies verbatim quotes against finalized transcripts, rejects fabricated quotes or unsupported concrete dates from vague statements, and marks conflicting values as `unresolved`.
+- **Duplicate Question Suppression (`DuplicateSuppressionService`):** Prevents repeated AI processing of finalized segments and suppresses repetitive clarification questions.
+- **Human-in-the-Loop Approval Gate (`ScopeDecisionService`):** Requires explicit freelancer approval (`approve`/`reject`) before updating `ProjectBrief` fields or `confirmedDeliverables`.
+- **Live Streaming Transcription (`TranscriptionService`):** Consent-gated streaming Speech-to-Text adapter supporting Deepgram (`nova-3`) and `mock` mode, interim vs. finalized separation, disconnect detection, reconnect recovery, and resource cleanup.
+- **Automated Reliability Test Suite (`backend/src/tests/reliability.test.ts`):** 13 passing tests covering deadlines, conflicts, duplicates, invalid JSON, fabricated evidence, timeouts, disconnects, consent, and secret redaction.
 
-### Planned Features (From Project Proposal — Not Yet Implemented)
+### Planned Features (Not Yet Implemented)
 
 | Feature | Description | Status |
 | --- | --- | --- |
-| **Google Meet Chrome Extension** | Side panel interface inside Google Meet to view live transcript segments, questions, and scope status during calls. | Planned |
-| **Live Transcription with Consent** | Streaming Speech-to-Text integration that starts only after participant permission is obtained and processes finalized transcript segments. | Planned |
-| **AI-Generated Clarification Questions** | Backend Hugging Face LLM integration that generates prioritized, context-aware follow-up questions while tracking open scope decisions. | Planned |
-| **Source Transcript Evidence** | Verifies proposed decisions and quotes against actual transcript text before displaying them to the user. | Planned |
-| **Human Decision Approval** | Freelancer approval gate ensuring vague, conflicting, or unverified AI suggestions never alter confirmed scope automatically. | Planned |
-| **Editable Project Brief** | Structured brief editor capturing project goals, scope boundaries, timelines, ownership, and open questions. | Planned |
-| **Confirmed Deliverables Checklist** | Explicit checklist of deliverables approved by the freelancer. | Planned |
-| **Pasted Client-Request Review** | Web application workflow allowing freelancers to paste emails, chat messages, or RFPs for scope gap analysis. | Planned |
+| **Google Meet Chrome Extension** | Side panel interface inside Google Meet to capture audio after consent and display live transcript segments, questions, and scope status during calls. | Planned |
+| **Frontend Web App** | React + Vite + TypeScript UI for pasted client-request review, transcript/evidence display, editable project brief, and deliverables checklist. | Planned |
 
 ---
 
 ## 5. System Architecture
 
-Because no runtime source files exist in the repository yet, the architecture below represents the **planned target architecture** defined in the project proposal and detailed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The **Backend & AI Pipeline** (`backend/`) is implemented; the **Client Layer** (React Web App and Google Meet Chrome Extension) is planned. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/BACKEND_API.md](docs/BACKEND_API.md) for details.
 
 ```mermaid
 flowchart LR
@@ -99,17 +99,17 @@ flowchart LR
         Extension["Google Meet Chrome Extension<br/>(Side Panel UI & Consent Control)"]
     end
 
-    subgraph Backend["Backend Services — Node.js + TypeScript (Planned)"]
-        API["REST / Streaming API<br/>(Session & Scope Management)"]
-        STT["Streaming Speech-to-Text<br/>Provider Integration"]
-        HF["Hugging Face Inference API<br/>(Context-Aware LLM)"]
-        Pipeline["Validation & Reliability Pipeline<br/>(Zod Schema + Source Quote Check +<br/>Duplicate Suppression)"]
+    subgraph Backend["Backend Services — Node.js + TypeScript (Implemented in backend/)"]
+        API["Express REST API (/api) &<br/>WebSocket (/ws/transcription)"]
+        STT["TranscriptionService<br/>(DeepgramStreamingClient / Mock)"]
+        HF["HuggingFaceService<br/>(router.huggingface.co/v1)"]
+        Pipeline["Validation & Reliability Pipeline<br/>(Zod + SourceEvidenceService +<br/>DuplicateSuppressionService)"]
     end
 
-    HumanGate{{"Freelancer Approval Gate<br/>(Human-in-the-Loop)"}}
-    Brief["Editable Project Brief &<br/>Confirmed Deliverables Checklist"]
+    HumanGate{{"Freelancer Approval Gate<br/>(ScopeDecisionService)"}}
+    Brief["ProjectBrief &<br/>Confirmed Deliverables"]
 
-    Extension -->|"Consent + Audio / Session Events"| API
+    Extension -->|"Consent + Audio / WS Events"| API
     WebApp -->|"Pasted Client Request / Brief Edits"| API
     API -->|"Audio Stream"| STT
     STT -->|"Finalized Transcript Segments"| API
@@ -119,8 +119,6 @@ flowchart LR
     ClientSide -->|"Approve / Edit / Reject"| HumanGate
     HumanGate -->|"Confirmed Scope Only"| Brief
 ```
-
-> **Note:** Exact API endpoints, internal module paths, and specific Speech-to-Text / Hugging Face model identifiers are intentionally not fabricated here and will be added once implemented and verified in code.
 
 ---
 
@@ -142,86 +140,126 @@ The planned end-to-end workflow during a live client call:
 
 ## 7. Technology Stack
 
-No `package.json` or configuration files exist in the repository yet. The table below documents the **planned technology stack** specified in the project proposal:
-
-| Layer | Planned Technology | Purpose | Repo Status |
+| Layer | Technology | Purpose | Repo Status |
 | --- | --- | --- | --- |
 | **Frontend Web App** | React, Vite, TypeScript | Pasted client-request review UI, transcript/evidence viewer, editable project brief, and deliverables checklist. | Planned |
 | **Browser Extension** | Chrome Extension (Google Meet Side Panel) | In-call companion interface for consent, live transcript segments, and clarification prompts. | Planned |
-| **Backend Runtime** | Node.js, TypeScript | Session management, API endpoints, transcription orchestration, and AI pipeline hosting. | Planned |
-| **AI / LLM** | Hugging Face Inference API | Context-aware clarification question generation and structured scope decision proposals. | Planned (Agreed Provider) |
-| **Live Transcription** | Streaming Speech-to-Text (STT) Provider | Real-time transcription returning finalized transcript segments (exact provider TBD during backend setup). | Planned |
-| **Validation** | Zod | Strict runtime schema validation for structured LLM outputs. | Planned |
+| **Backend Runtime** | Node.js, TypeScript, Express, `ws` | Session management, REST APIs, WebSocket audio streaming, and AI orchestration. | **Implemented** (`backend/`) |
+| **AI / LLM** | Hugging Face Inference Providers (`router.huggingface.co/v1`) | Context-aware clarification question generation and structured scope decision proposals (`HF_MODEL`, default `Qwen/Qwen2.5-7B-Instruct`). | **Implemented** (`backend/`) |
+| **Live Transcription** | Deepgram Streaming WebSocket (`nova-3`) + `mock` | Real-time streaming transcription returning interim and finalized segments (`is_final`). | **Implemented** (`backend/`) |
+| **Validation** | `zod` | Strict runtime schema validation for LLM structured outputs, env vars, and API payloads. | **Implemented** (`backend/`) |
 
 ---
 
 ## 8. Repository Structure
 
-### Current Actual Structure
-
 ```text
 BriefReady/
+├── .gitignore
 ├── README.md
+├── backend/
+│   ├── .env.example
+│   ├── package.json
+│   ├── tsconfig.json
+│   └── src/
+│       ├── app.ts
+│       ├── server.ts
+│       ├── config/
+│       │   └── env.ts
+│       ├── routes/
+│       │   └── sessionRoutes.ts
+│       ├── schemas/
+│       │   └── aiSchemas.ts
+│       ├── services/
+│       │   ├── DuplicateSuppressionService.ts
+│       │   ├── HuggingFaceService.ts
+│       │   ├── QuestionGenerationService.ts
+│       │   ├── ScopeDecisionService.ts
+│       │   ├── SourceEvidenceService.ts
+│       │   └── TranscriptionService.ts
+│       ├── tests/
+│       │   └── reliability.test.ts
+│       ├── types/
+│       │   └── domain.ts
+│       └── ws/
+│           └── transcriptionWs.ts
 └── docs/
     ├── ARCHITECTURE.md
+    ├── BACKEND_API.md
     ├── DEVELOPMENT_ROADMAP.md
     └── TEAM_WORK_DISTRIBUTION.md
 ```
 
 | Path | Description |
 | --- | --- |
-| `README.md` | Project overview, setup status, architecture summary, team roles, and documentation index. |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Detailed breakdown of the current state vs. planned target architecture, data flows, and validation rules. |
-| [docs/TEAM_WORK_DISTRIBUTION.md](docs/TEAM_WORK_DISTRIBUTION.md) | Individual responsibilities, feature ownership matrix, coordination plan, and prioritized tasks for all three teammates. |
+| `backend/` | Node.js + TypeScript backend, Hugging Face LLM integration, `Zod` schemas, source evidence verification, duplicate suppression, streaming STT, and reliability tests. |
+| [docs/BACKEND_API.md](docs/BACKEND_API.md) | Complete backend setup, environment variables, Hugging Face & Deepgram integration details, REST/WebSocket contracts, and test guide. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture breakdown, data flows, and validation rules. |
+| [docs/TEAM_WORK_DISTRIBUTION.md](docs/TEAM_WORK_DISTRIBUTION.md) | Individual responsibilities, feature ownership matrix, coordination plan, and tasks. |
 | [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md) | Implemented vs. pending features, milestones, and integration plan. |
 
 ---
 
 ## 9. Installation and Setup
 
-### Prerequisites (Planned)
+### Prerequisites
 
 - **Git**
-- **Node.js** (LTS version recommended once Node/TypeScript projects are scaffolded)
-- **npm** (or package manager chosen when `package.json` is initialized)
-- **Google Chrome** (for loading the unpacked Chrome Extension once built)
-- **Hugging Face Account / API Token** (backend-only) and **Streaming STT Provider Credentials** (once selected)
+- **Node.js** (tested on `v24.17.0`) and **npm** (tested on `11.13.0`)
+- **Hugging Face User Access Token** (`HF_API_TOKEN`, backend-only)
+- **Deepgram API Key** (`DEEPGRAM_API_KEY`, backend-only when `STT_PROVIDER=deepgram`; or use `STT_PROVIDER=mock` for offline development)
+- **Google Chrome** (for the planned Chrome Extension once built)
 
-### Clone Repository
+### Clone & Start Backend
 
 ```bash
 git clone https://github.com/jayesh-durge/BriefReady.git
-cd BriefReady
+cd BriefReady/backend
+npm install
+cp .env.example .env   # PowerShell: Copy-Item .env.example .env
+npm run build
+npm start
 ```
 
-### Install, Run, and Build Status
-
-> [!IMPORTANT]
-> **Not Yet Configured:** Because the repository currently contains only documentation (no `package.json`, backend entry point, Vite config, or Chrome Extension `manifest.json`), dependency installation, frontend/backend start scripts, and unpacked extension loading commands do not exist yet.
->
-> Once frontend, backend, and extension packages are initialized and committed, this section will be updated with the exact verified commands from `package.json`.
+> **Frontend & Chrome Extension Setup:** Frontend and Chrome Extension packages have not been committed yet; their install and build commands will be added here once scaffolded.
 
 ---
 
 ## 10. Environment Variables
 
-No `.env`, `.env.example`, or configuration-loading code currently exists in the repository, so **no environment variable names are verified in code yet**.
+Backend environment template: [backend/.env.example](backend/.env.example) (never commit `.env` or real secrets).
 
-Per security requirements, once backend configuration is implemented:
-- All AI (Hugging Face) and Speech-to-Text API tokens/secrets **must reside strictly on the backend** and never be bundled into the React frontend or Chrome Extension.
-- A verified `.env.example` (containing placeholder keys only, never real secrets) will be committed alongside the backend service.
+| Variable | Description |
+| --- | --- |
+| `PORT` | Backend HTTP/WebSocket port (default `4000`). |
+| `CORS_ORIGIN` | Allowed frontend origin(s), comma-separated (default `http://localhost:5173`; `chrome-extension://*` allowed). |
+| `HF_API_TOKEN` | Backend-only Hugging Face API token. |
+| `HF_API_URL` | Hugging Face OpenAI-compatible router URL (default `https://router.huggingface.co/v1/chat/completions`). |
+| `HF_MODEL` | Configurable Hugging Face model ID (default `Qwen/Qwen2.5-7B-Instruct`). |
+| `HF_TIMEOUT_MS` | Hugging Face request timeout in ms (default `15000`). |
+| `STT_PROVIDER` | Streaming Speech-to-Text provider (`deepgram` or `mock`). |
+| `DEEPGRAM_API_KEY` | Backend-only Deepgram API key. |
+| `DEEPGRAM_MODEL` | Deepgram streaming model (default `nova-3`). |
+| `DEEPGRAM_LANGUAGE` | Transcription language code (default `en-US`). |
 
 ---
 
 ## 11. API Documentation
 
-**No API endpoints are implemented in the repository yet.**
+Implemented backend REST endpoints under `/api` and WebSocket streaming at `/ws/transcription`:
 
-Planned backend API responsibilities (to be specified with exact routes, request schemas, and `Zod`-validated response contracts when implemented):
-- Session lifecycle management (start/stop session, participant consent state).
-- Ingestion of pasted client requests and finalized live transcript segments.
-- Triggering and returning validated clarification questions, source quote evidence, and open scope decisions.
-- Explicit freelancer decision approval/rejection and project brief / deliverables checklist updates.
+- `GET /api/health` — Non-secret server and provider configuration status.
+- `POST /api/sessions` & `GET /api/sessions/:sessionId` — Create and retrieve scope sessions.
+- `POST /api/sessions/:sessionId/consent` — Confirm/revoke participant consent.
+- `POST /api/sessions/:sessionId/transcription/start` & `/reconnect` — Consent-gated live STT stream lifecycle.
+- `POST /api/sessions/:sessionId/transcript` & `/analyze-text` & `/questions/generate` — Transcript ingestion and AI analysis.
+- `GET /api/sessions/:sessionId/decisions` — Retrieve open scope decisions, questions, and proposals.
+- `POST /api/sessions/:sessionId/decisions/:decisionId/approve` & `/reject` — Freelancer approval/rejection actions.
+- `PATCH /api/sessions/:sessionId/brief` — Manual project brief & deliverables editing.
+- `POST /api/sessions/:sessionId/stop` — Terminate session and clean up STT resources.
+- `WS /ws/transcription?sessionId=...` — Consent-gated binary audio streaming & real-time session events.
+
+See [docs/BACKEND_API.md](docs/BACKEND_API.md) for full request/response schemas and status codes.
 
 ---
 
@@ -241,9 +279,8 @@ For the full feature ownership matrix, coordination rules, and P0/P1/P2 GitHub t
 
 ## 13. Development Roadmap
 
-- **Implemented:** Repository initialization and project documentation baseline (`README.md`, `docs/ARCHITECTURE.md`, `docs/TEAM_WORK_DISTRIBUTION.md`, `docs/DEVELOPMENT_ROADMAP.md`).
-- **In Progress:** Requirements definition and initial codebase scaffolding.
-- **Planned:** Core MVP (pasted-request review + backend + Hugging Face + `Zod` + brief editor), Live Meeting Integration (Chrome Extension + streaming STT + consent flow), Reliability Hardening (quote verification, duplicate suppression, conflict handling, disconnect recovery), and Final Hackathon Demo.
+- **Implemented:** Documentation baseline (`README.md`, `docs/`) and the Node.js/TypeScript backend (`backend/`) with Hugging Face LLM integration, `Zod` validation, source evidence verification, duplicate suppression, streaming Deepgram/`mock` STT, REST/WebSocket APIs, and 13 automated reliability tests.
+- **Planned / Pending:** React + Vite + TypeScript web frontend, Google Meet Chrome Extension side panel, and full cross-component integration & demo rehearsal.
 
 See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md) for milestone details.
 
@@ -251,33 +288,39 @@ See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md) for milestone det
 
 ## 14. Testing
 
-**No automated test suite or test scripts exist in the repository yet.**
+Verified automated reliability and API integration tests live in `backend/src/tests/reliability.test.ts` (`node:test`):
 
-Planned reliability and integration testing (detailed in [docs/TEAM_WORK_DISTRIBUTION.md](docs/TEAM_WORK_DISTRIBUTION.md)) covers:
-- Delayed or out-of-order finalized transcript segments.
-- Duplicate clarification question suppression.
-- Conflicting client answers kept unresolved until freelancer review.
-- Missing deadlines and missing content ownership detection.
-- Invalid/malformed AI responses caught by `Zod` validation.
-- Speech-to-Text disconnection, API timeout, and recovery handling.
+```bash
+cd backend
+npm test
+```
+
+Latest verified run: **13 passed, 0 failed**, covering:
+- Clear deadline extraction vs. vague deadline question generation (rejecting hallucinated dates).
+- Missing content ownership kept open in `openScopeDecisions`.
+- Conflicting dates held unresolved until explicit freelancer resolution.
+- Duplicate clarification question suppression across repeated mentions.
+- Invalid Hugging Face responses rejected by `Zod`, fabricated quotes rejected by `SourceEvidenceService`, and retryable `504` timeout handling.
+- Dropped STT connection recovery, freelancer approval gate, session cleanup, consent enforcement (`403`), out-of-order segment ordering, WebSocket audio forwarding, and secret redaction.
 
 ---
 
 ## 15. Privacy and Security
 
-Planned privacy and security safeguards built into the design:
-- **Explicit Participant Consent:** Live transcription must not begin until meeting participant permission is confirmed.
-- **Backend-Only Credentials:** Hugging Face and Speech-to-Text API keys are stored strictly on the backend—never exposed in client-side React code or the Chrome Extension.
-- **Finalized Segment Handling:** Transcript processing operates on finalized segments with session-scoped context.
-- **Human-in-the-Loop Gate:** AI proposals never modify confirmed deliverables or project scope without explicit freelancer approval.
+Implemented backend safeguards + planned client safeguards:
+- **Explicit Participant Consent:** Backend REST (`POST /api/sessions/:id/transcription/start` returns `403 CONSENT_REQUIRED`) and WebSocket (`/ws/transcription`) block live streaming unless `consentConfirmed === true`.
+- **Backend-Only Credentials:** `HF_API_TOKEN` and `DEEPGRAM_API_KEY` reside strictly on the backend and are redacted via `sanitizeErrorMessage` in error payloads.
+- **No Raw Audio Storage:** Binary audio frames are forwarded directly to the active STT stream without storing raw audio files or buffers.
+- **Human-in-the-Loop Gate:** AI proposals never modify `ProjectBrief` fields or `confirmedDeliverables` without explicit freelancer approval.
 
 ---
 
 ## 16. Limitations
 
-- **Pre-implementation state:** Application code (frontend, Chrome Extension, backend, transcription, AI integration, and tests) has not been committed yet.
+- **Frontend & Extension Pending:** React/Vite frontend and Google Meet Chrome Extension UI are not yet committed in this repository.
+- **In-Memory Session State:** Backend currently keeps sessions in memory (`Map<string, ScopeSession>`) as appropriate for the hackathon MVP without a database.
 - **Single-platform extension target:** Live meeting support is scoped to a Google Meet Chrome Extension; other conferencing platforms are out of scope for the hackathon MVP.
-- **Network and third-party API dependency:** Live transcription and AI question generation will depend on external STT and Hugging Face inference availability and latency.
+- **Network and third-party API dependency:** Live transcription and AI question generation depend on Deepgram and Hugging Face inference availability, latency, and valid API credentials.
 
 ---
 
