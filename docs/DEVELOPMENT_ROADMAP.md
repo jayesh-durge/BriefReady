@@ -2,7 +2,7 @@
 
 **Team:** Epoch Zero  
 **Repository:** [https://github.com/jayesh-durge/BriefReady](https://github.com/jayesh-durge/BriefReady)  
-**Last Verified State:** Backend, Hugging Face AI pipeline, `Zod` validation, source evidence verification, duplicate suppression, streaming STT adapter, REST/WebSocket APIs, and 13 automated reliability tests implemented on `kamal/backend-ai`. Frontend & Chrome Extension remain pending.
+**Last Verified State:** Backend, Hugging Face AI pipeline, `Zod` validation, source evidence verification, duplicate suppression, streaming STT adapter, REST/WebSocket APIs, 18 automated tests, React web app, and Chrome MV3 Meet side panel are implemented. Credential-backed live Meet transcription still requires a Chrome load-unpacked run with backend provider keys.
 
 ---
 
@@ -19,18 +19,25 @@
   - Duplicate clarification question suppression (`DuplicateSuppressionService`).
   - Human-in-the-loop approval & `ProjectBrief` management (`ScopeDecisionService`).
   - Consent-gated streaming STT adapter (`TranscriptionService`: `DeepgramStreamingClient` + `mock` mode).
-  - 13 passing automated reliability & integration tests (`npm test`).
+  - 18 passing automated reliability & integration tests (`npm test`).
+- **Web App (`frontend/`):**
+  - React + Vite + TypeScript pasted-request scope review connected to the backend REST API.
+  - Source transcript, prioritized clarification questions, evidence quotes, decision review, and editable project brief.
+- **Chrome Extension (`extension/`):**
+  - Manifest V3 side panel with toolbar action, backend/session persistence, and participant-consent confirmation.
+  - User-initiated Meet tab audio capture resampled to mono 16 kHz linear PCM and streamed over the consent-gated WebSocket.
+  - Live transcript/question display, reconnect/error states, and freelancer approve/reject actions.
 
 ### Partially Implemented
-- *None* (frontend and extension layers are awaiting Teammate 2 implementation; product spec artifacts awaiting Teammate 1).
+- *None*.
 
 ### Pending / Planned Features
 | Category | Feature | Primary Owner | Priority |
 | --- | --- | --- | --- |
 | **Product Spec** | Requirement categories (`Confirmed`, `Unclear`, `Missing`), question priorities, sample client requests | Keshava Kathane | P0 |
-| **Web App MVP** | React + Vite + TypeScript app, pasted client-request review, evidence viewer, editable brief & deliverables checklist | Jayesh Durge | P0 |
-| **Chrome Extension** | Google Meet side panel UI, explicit participant consent gate, live audio capture, live transcript & question display | Jayesh Durge | P0 |
-| **Integration** | Unified Web App + Chrome Extension + Backend state sync, loading/error/recovery states | Jayesh Durge & Kamal Hariramani | P1 |
+| **Web App MVP** | React + Vite + TypeScript app, pasted client-request review, evidence viewer, editable brief & deliverables checklist | Jayesh Durge | Implemented |
+| **Chrome Extension** | Google Meet side panel UI, explicit participant consent gate, live audio capture, live transcript & question display | Jayesh Durge | Implemented; needs Chrome/provider-key live run |
+| **Integration** | Unified Web App + Chrome Extension + Backend state sync, loading/error/recovery states | Jayesh Durge & Kamal Hariramani | Implemented; full credential-backed E2E dry run pending |
 | **Demo & Polish** | Hackathon demo script, UI/accessibility polish, live end-to-end rehearsal with real HF/Deepgram keys | Keshava Kathane & Jayesh Durge | P1 / P2 |
 
 ---
@@ -71,7 +78,7 @@
   - Keep session state synchronized so approved decisions appear in the project brief.
 
 **M2 Exit Criteria:**
-- Opening Google Meet with the unpacked Chrome Extension allows starting transcription after consent, displaying ordered finalized transcript segments, surfacing live clarification questions, and approving scope items.
+- Extension build passes and the unpacked Chrome side panel enforces consent, streams captured Meet tab audio to the backend, displays ordered finalized transcript segments and questions, and supports decision approval. A live provider-backed rehearsal remains a demo verification task requiring `DEEPGRAM_API_KEY` and `HF_API_TOKEN`.
 
 ---
 

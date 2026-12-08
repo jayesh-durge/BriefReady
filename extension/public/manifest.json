@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "BriefReady Live",
+  "description": "Consent-first scope review for Google Meet discovery calls.",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "tabCapture", "storage", "activeTab"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "host_permissions": [
+    "https://meet.google.com/*",
+    "http://localhost:4000/*",
+    "http://127.0.0.1:4000/*"
+  ],
+  "action": {
+    "default_title": "Open BriefReady Live"
+  },
+  "side_panel": {
+    "default_path": "index.html"
+  }
+}
