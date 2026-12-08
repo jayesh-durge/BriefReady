@@ -1,8 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import {
+  ActionItem,
   AiProcessingReport,
   ClarificationQuestion,
+  DiscussionPoint,
   ProposedDecision,
   RejectedProposal,
+  RiskItem,
 } from '../types/domain.js';
 import { DuplicateSuppressionService } from './DuplicateSuppressionService.js';
 import { HuggingFaceService } from './HuggingFaceService.js';
@@ -30,7 +34,7 @@ export class QuestionGenerationService {
   /**
    * Process unprocessed finalized transcript segments for a session using Hugging Face,
    * validating structured output via Zod, verifying source quotes, detecting conflicts,
-   * and suppressing duplicate clarification questions.
+   * extracting evidence-linked action items & brief intelligence, and suppressing duplicates.
    */
   public async processFinalizedSegments(sessionId: string): Promise<AiProcessingReport> {
     const session = this.scopeService.getSession(sessionId);
@@ -43,6 +47,7 @@ export class QuestionGenerationService {
         addedQuestions: [],
         suppressedQuestionsCount: 0,
         addedDecisions: [],
+        addedActionItems: [],
         rejectedProposals: [],
       };
     }
@@ -60,6 +65,7 @@ export class QuestionGenerationService {
 
     const addedQuestions: ClarificationQuestion[] = [];
     const addedDecisions: ProposedDecision[] = [];
+    const addedActionItems: ActionItem[] = [];
     const rejectedProposals: RejectedProposal[] = [];
     let suppressedQuestionsCount = 0;
 
@@ -177,18 +183,109 @@ export class QuestionGenerationService {
       }
     }
 
-    // Mark segments as processed only after AI + validation succeeded cleanly.
+    // Verify & store evidence-linked action items (defaulting missing owner/deadline safely).
+    if (aiOutput.actionItems?.length) {
+      for (const rawAction of aiOutput.actionItems) {
+        const evidenceCheck = this.evidenceService.verifyQuote(
+          rawAction.evidence.quote,
+          rawAction.evidence.transcriptSegmentId,
+          finalizedSegments
+        );
+        if (!evidenceCheck.valid || !evidenceCheck.evidence) {
+          // Do not present unverified action items as verified.
+          continue;
+        }
+
+        const owner = rawAction.owner?.trim() || 'Unassigned';
+        const deadline = rawAction.deadline?.trim() || 'No deadline mentioned';
+
+        // If AI claimed a specific deadline, verify it actually appears in the segment; otherwise mark No deadline mentioned.
+        const safeDeadline =
+          deadline !== 'No deadline mentioned' &&
+          evidenceCheck.matchedSegmentText &&
+          this.evidenceService.verifyProposalSupport(
+            'deadline',
+            deadline,
+            evidenceCheck.matchedSegmentText,
+            evidenceCheck.evidence.quote
+          ).supported
+            ? deadline
+            : 'No deadline mentioned';
+
+        const created = this.scopeService.addActionItem(sessionId, {
+          description: rawAction.description,
+          owner,
+          deadline: safeDeadline,
+          priority: rawAction.priority,
+          evidence: evidenceCheck.evidence,
+          evidenceStatus: 'verified',
+          timestamp: evidenceCheck.evidence.timestamp ?? new Date().toISOString(),
+        });
+
+        if (created) {
+          addedActionItems.push(created);
+        }
+      }
+    }
+
+    // Verify discussion points and risks against finalized transcript segments.
+    const verifiedDiscussionPoints: DiscussionPoint[] = [];
+    for (const dp of aiOutput.discussionPoints ?? []) {
+      const check = this.evidenceService.verifyQuote(
+        dp.evidence.quote,
+        dp.evidence.transcriptSegmentId,
+        finalizedSegments
+      );
+      if (check.valid && check.evidence) {
+        verifiedDiscussionPoints.push({
+          id: randomUUID(),
+          topic: dp.topic,
+          summary: dp.summary,
+          evidence: check.evidence,
+          evidenceStatus: 'verified',
+          timestamp: check.evidence.timestamp ?? new Date().toISOString(),
+        });
+      }
+    }
+
+    const verifiedRisks: RiskItem[] = [];
+    for (const risk of aiOutput.risksAndBlockers ?? []) {
+      const check = this.evidenceService.verifyQuote(
+        risk.evidence.quote,
+        risk.evidence.transcriptSegmentId,
+        finalizedSegments
+      );
+      if (check.valid && check.evidence) {
+        verifiedRisks.push({
+          id: randomUUID(),
+          description: risk.description,
+          severity: risk.severity,
+          evidence: check.evidence,
+          evidenceStatus: 'verified',
+        });
+      }
+    }
+
+    this.scopeService.updateIntelligence(sessionId, {
+      executiveSummary: aiOutput.executiveSummary,
+      topics: aiOutput.topics,
+      discussionPoints: verifiedDiscussionPoints,
+      risksAndBlockers: verifiedRisks,
+    });
+
     for (const seg of pendingSegments) {
       seg.processedForAi = true;
     }
 
     this.scopeService.recomputeOpenScopeDecisions(session);
+    this.scopeService.rebuildTimeline(session);
 
     return {
       processedSegmentIds: pendingSegments.map((s) => s.id),
       addedQuestions,
       suppressedQuestionsCount,
       addedDecisions,
+      addedActionItems,
       rejectedProposals,
     };
   }

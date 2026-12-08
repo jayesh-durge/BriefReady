@@ -1,15 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import {
+  ActionItem,
+  ActionItemStatus,
   ClarificationQuestion,
+  DiscussionPoint,
   OpenScopeDecision,
   ProjectBrief,
   ProposedDecision,
+  RiskItem,
   ScopeField,
   ScopeSession,
   SessionSourceType,
   SttConnectionStatus,
+  TimelineEvent,
   TranscriptSegment,
 } from '../types/domain.js';
+import { normalizeForComparison } from './SourceEvidenceService.js';
 
 export class SessionNotFoundError extends Error {
   constructor(sessionId: string) {
@@ -39,6 +45,8 @@ export class ScopeDecisionService {
     sourceType?: SessionSourceType;
     consentConfirmed?: boolean;
     projectName?: string;
+    language?: string;
+    vocabularyHints?: string[];
   } = {}): ScopeSession {
     const now = new Date().toISOString();
     const id = randomUUID();
@@ -62,6 +70,8 @@ export class ScopeDecisionService {
       id,
       sourceType: options.sourceType ?? 'live_meet',
       consentConfirmed: Boolean(options.consentConfirmed),
+      language: options.language?.trim() || 'en-US',
+      vocabularyHints: options.vocabularyHints?.map((v) => v.trim()).filter(Boolean) ?? [],
       status: 'created',
       sttStatus: 'idle',
       transcriptSegments: [],
@@ -69,6 +79,15 @@ export class ScopeDecisionService {
       questions: [],
       proposedDecisions: [],
       openScopeDecisions: [],
+      actionItems: [],
+      intelligence: {
+        executiveSummary: '',
+        discussionPoints: [],
+        risksAndBlockers: [],
+        topics: [],
+        updatedAt: now,
+      },
+      timeline: [],
       brief,
       lastError: null,
       createdAt: now,
@@ -78,6 +97,30 @@ export class ScopeDecisionService {
     this.recomputeOpenScopeDecisions(session);
     this.sessions.set(id, session);
     return session;
+  }
+
+  public listSessions(query?: string): ScopeSession[] {
+    const all = Array.from(this.sessions.values()).sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    );
+    const trimmed = query?.trim().toLowerCase();
+    if (!trimmed) return all;
+
+    return all.filter((session) => {
+      const haystack = [
+        session.brief.projectName,
+        session.brief.summary,
+        session.intelligence.executiveSummary,
+        ...session.intelligence.topics,
+        ...session.transcriptSegments.map((s) => `${s.speaker} ${s.text}`),
+        ...session.proposedDecisions.map((d) => `${d.field} ${d.value}`),
+        ...session.actionItems.map((a) => `${a.description} ${a.owner} ${a.deadline}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      return haystack.includes(trimmed);
+    });
   }
 
   public getSession(sessionId: string): ScopeSession {
@@ -126,13 +169,14 @@ export class ScopeDecisionService {
     session.sttStatus = 'closed';
     session.interimTranscript = null;
     session.updatedAt = new Date().toISOString();
+    this.rebuildTimeline(session);
     return session;
   }
 
   /**
    * Ingest a transcript update. Partial segments only update `interimTranscript`
-   * and are never processed by AI. Finalized segments are deduplicated by id/sequence
-   * and kept ordered by `sequence`.
+   * and are never processed by AI. Finalized segments are deduplicated by id and
+   * consecutive identical text, and kept ordered by `sequence`.
    */
   public ingestTranscriptSegment(
     sessionId: string,
@@ -141,7 +185,11 @@ export class ScopeDecisionService {
       sequence?: number;
       speaker?: string;
       text: string;
+      rawText?: string;
       isFinal: boolean;
+      confidence?: number | null;
+      speechFinal?: boolean;
+      language?: string;
     }
   ): { session: ScopeSession; segment: TranscriptSegment | null; duplicate: boolean } {
     const session = this.getSession(sessionId);
@@ -172,6 +220,18 @@ export class ScopeDecisionService {
       return { session, segment: existingById, duplicate: true };
     }
 
+    // Prevent consecutive duplicate finalized segments (e.g., overlapping reconnect boundary).
+    const normalizedIncoming = normalizeForComparison(trimmedText);
+    const lastSegment = session.transcriptSegments[session.transcriptSegments.length - 1];
+    if (
+      lastSegment &&
+      normalizedIncoming &&
+      normalizeForComparison(lastSegment.text) === normalizedIncoming
+    ) {
+      session.interimTranscript = null;
+      return { session, segment: lastSegment, duplicate: true };
+    }
+
     const nextSeq =
       input.sequence ??
       (session.transcriptSegments.length === 0
@@ -183,8 +243,12 @@ export class ScopeDecisionService {
       sessionId,
       sequence: nextSeq,
       speaker: input.speaker?.trim() || 'Client',
+      rawText: input.rawText?.trim() || trimmedText,
       text: trimmedText,
       isFinal: true,
+      confidence: input.confidence ?? null,
+      speechFinal: input.speechFinal,
+      language: input.language ?? session.language,
       receivedAt: now,
       processedForAi: false,
     };
@@ -193,6 +257,7 @@ export class ScopeDecisionService {
     session.transcriptSegments.sort((a, b) => a.sequence - b.sequence);
     session.interimTranscript = null;
     session.updatedAt = now;
+    this.rebuildTimeline(session);
 
     return { session, segment, duplicate: false };
   }
@@ -211,6 +276,7 @@ export class ScopeDecisionService {
     };
     session.questions.push(created);
     this.recomputeOpenScopeDecisions(session);
+    this.rebuildTimeline(session);
     session.updatedAt = new Date().toISOString();
     return created;
   }
@@ -230,8 +296,123 @@ export class ScopeDecisionService {
     };
     session.proposedDecisions.push(created);
     this.recomputeOpenScopeDecisions(session);
+    this.rebuildTimeline(session);
     session.updatedAt = now;
     return created;
+  }
+
+  public addActionItem(
+    sessionId: string,
+    item: Omit<ActionItem, 'id' | 'sessionId' | 'createdAt' | 'updatedAt' | 'status'> & {
+      status?: ActionItemStatus;
+    }
+  ): ActionItem | null {
+    const session = this.getSession(sessionId);
+    const normDesc = normalizeForComparison(item.description);
+    const existing = session.actionItems.find(
+      (a) => normalizeForComparison(a.description) === normDesc
+    );
+    if (existing) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    const created: ActionItem = {
+      id: randomUUID(),
+      sessionId,
+      description: item.description.trim(),
+      owner: item.owner?.trim() || 'Unassigned',
+      deadline: item.deadline?.trim() || 'No deadline mentioned',
+      priority: item.priority,
+      status: item.status ?? 'pending',
+      evidence: item.evidence,
+      evidenceStatus: item.evidenceStatus,
+      timestamp: item.timestamp,
+      createdAt: now,
+      updatedAt: now,
+    };
+    session.actionItems.push(created);
+    this.rebuildTimeline(session);
+    session.updatedAt = now;
+    return created;
+  }
+
+  public updateActionItem(
+    sessionId: string,
+    actionItemId: string,
+    patch: { status?: ActionItemStatus; owner?: string; deadline?: string }
+  ): { session: ScopeSession; actionItem: ActionItem } {
+    const session = this.getSession(sessionId);
+    const actionItem = session.actionItems.find((a) => a.id === actionItemId);
+    if (!actionItem) {
+      throw new InvalidStateTransitionError(`Action item "${actionItemId}" not found.`);
+    }
+
+    const now = new Date().toISOString();
+    if (patch.status) actionItem.status = patch.status;
+    if (patch.owner !== undefined) actionItem.owner = patch.owner.trim() || 'Unassigned';
+    if (patch.deadline !== undefined) {
+      actionItem.deadline = patch.deadline.trim() || 'No deadline mentioned';
+    }
+    actionItem.updatedAt = now;
+    session.updatedAt = now;
+    this.rebuildTimeline(session);
+    return { session, actionItem };
+  }
+
+  public updateIntelligence(
+    sessionId: string,
+    patch: {
+      executiveSummary?: string;
+      topics?: string[];
+      discussionPoints?: DiscussionPoint[];
+      risksAndBlockers?: RiskItem[];
+    }
+  ): void {
+    const session = this.getSession(sessionId);
+    const now = new Date().toISOString();
+
+    if (patch.executiveSummary?.trim()) {
+      session.intelligence.executiveSummary = patch.executiveSummary.trim();
+    }
+
+    if (patch.topics?.length) {
+      for (const topic of patch.topics) {
+        if (!session.intelligence.topics.includes(topic)) {
+          session.intelligence.topics.push(topic);
+        }
+      }
+    }
+
+    if (patch.discussionPoints?.length) {
+      for (const dp of patch.discussionPoints) {
+        const exists = session.intelligence.discussionPoints.some(
+          (existing) =>
+            normalizeForComparison(existing.topic) === normalizeForComparison(dp.topic) &&
+            normalizeForComparison(existing.summary) === normalizeForComparison(dp.summary)
+        );
+        if (!exists) {
+          session.intelligence.discussionPoints.push(dp);
+        }
+      }
+    }
+
+    if (patch.risksAndBlockers?.length) {
+      for (const risk of patch.risksAndBlockers) {
+        const exists = session.intelligence.risksAndBlockers.some(
+          (existing) =>
+            normalizeForComparison(existing.description) ===
+            normalizeForComparison(risk.description)
+        );
+        if (!exists) {
+          session.intelligence.risksAndBlockers.push(risk);
+        }
+      }
+    }
+
+    session.intelligence.updatedAt = now;
+    session.updatedAt = now;
+    this.rebuildTimeline(session);
   }
 
   public markDecisionsConflicting(
@@ -249,6 +430,7 @@ export class ScopeDecisionService {
       }
     }
     this.recomputeOpenScopeDecisions(session);
+    this.rebuildTimeline(session);
     session.updatedAt = now;
   }
 
@@ -285,8 +467,11 @@ export class ScopeDecisionService {
     decision.conflictReason = null;
     decision.updatedAt = now;
 
-    // Supersede any other open/unresolved proposals for the same single-valued field.
-    if (decision.field !== 'deliverables' && decision.field !== 'integrations' && decision.field !== 'other') {
+    if (
+      decision.field !== 'deliverables' &&
+      decision.field !== 'integrations' &&
+      decision.field !== 'other'
+    ) {
       for (const other of session.proposedDecisions) {
         if (
           other.id !== decision.id &&
@@ -303,6 +488,7 @@ export class ScopeDecisionService {
     this.applyApprovedFieldToBrief(session.brief, decision.field, finalValue, now);
     this.resolveQuestionsForField(session, decision.field, now);
     this.recomputeOpenScopeDecisions(session);
+    this.rebuildTimeline(session);
     session.updatedAt = now;
 
     return { session, decision };
@@ -330,6 +516,7 @@ export class ScopeDecisionService {
     decision.updatedAt = now;
 
     this.recomputeOpenScopeDecisions(session);
+    this.rebuildTimeline(session);
     session.updatedAt = now;
 
     return { session, decision };
@@ -372,6 +559,86 @@ export class ScopeDecisionService {
       openQuestions: session.questions.filter((q) => q.status === 'open'),
       proposedDecisions: session.proposedDecisions,
     };
+  }
+
+  public rebuildTimeline(session: ScopeSession): void {
+    const events: TimelineEvent[] = [];
+
+    if (session.transcriptSegments.length > 0) {
+      const firstSeg = session.transcriptSegments[0];
+      events.push({
+        id: `transition-start-${session.id}`,
+        type: 'transition',
+        title: session.sourceType === 'live_meet' ? 'Live call started' : 'Scope review started',
+        detail: `${firstSeg.speaker}: ${firstSeg.text.slice(0, 90)}${firstSeg.text.length > 90 ? '…' : ''}`,
+        timestamp: firstSeg.receivedAt,
+        transcriptSegmentId: firstSeg.id,
+        status: session.status,
+      });
+    }
+
+    for (const dp of session.intelligence.discussionPoints) {
+      events.push({
+        id: `topic-${dp.id}`,
+        type: 'topic',
+        title: dp.topic,
+        detail: dp.summary,
+        timestamp: dp.timestamp,
+        transcriptSegmentId: dp.evidence.transcriptSegmentId,
+        status: dp.evidenceStatus,
+      });
+    }
+
+    for (const q of session.questions) {
+      events.push({
+        id: `question-${q.id}`,
+        type: 'question',
+        title: `Clarification (${q.relatedField.replace('_', ' ')})`,
+        detail: q.question,
+        timestamp: q.evidence?.timestamp ?? q.createdAt,
+        transcriptSegmentId: q.evidence?.transcriptSegmentId ?? null,
+        status: q.status,
+      });
+    }
+
+    for (const d of session.proposedDecisions) {
+      events.push({
+        id: `decision-${d.id}`,
+        type: 'decision',
+        title: `${d.field.replace('_', ' ')}: ${d.value}`,
+        detail: d.evidence.quote,
+        timestamp: d.evidence.timestamp ?? d.createdAt,
+        transcriptSegmentId: d.evidence.transcriptSegmentId,
+        status: d.status,
+      });
+    }
+
+    for (const a of session.actionItems) {
+      events.push({
+        id: `action-${a.id}`,
+        type: 'action_item',
+        title: a.description,
+        detail: `Owner: ${a.owner} · Due: ${a.deadline}`,
+        timestamp: a.timestamp || a.createdAt,
+        transcriptSegmentId: a.evidence.transcriptSegmentId,
+        status: a.status,
+      });
+    }
+
+    if (session.status === 'stopped') {
+      events.push({
+        id: `transition-stop-${session.id}`,
+        type: 'transition',
+        title: 'Session completed',
+        detail: `${session.transcriptSegments.length} segments captured`,
+        timestamp: session.updatedAt,
+        transcriptSegmentId: null,
+        status: 'stopped',
+      });
+    }
+
+    events.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    session.timeline = events;
   }
 
   public recomputeOpenScopeDecisions(session: ScopeSession): void {
@@ -423,7 +690,6 @@ export class ScopeDecisionService {
       }
     }
 
-    // Include any additional non-baseline open questions or unresolved/pending proposals
     for (const q of session.questions) {
       if (
         q.status === 'open' &&

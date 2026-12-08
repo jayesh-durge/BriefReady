@@ -4,6 +4,7 @@ import { AppEnv, loadEnv } from './config/env.js';
 import { createSessionRouter } from './routes/sessionRoutes.js';
 import { DuplicateSuppressionService } from './services/DuplicateSuppressionService.js';
 import { FetchLike, HuggingFaceService } from './services/HuggingFaceService.js';
+import { MeetingIntelligenceService } from './services/MeetingIntelligenceService.js';
 import { QuestionGenerationService } from './services/QuestionGenerationService.js';
 import { ScopeDecisionService } from './services/ScopeDecisionService.js';
 import { SourceEvidenceService } from './services/SourceEvidenceService.js';
@@ -26,6 +27,7 @@ export interface AppContainer {
   evidenceService: SourceEvidenceService;
   duplicateService: DuplicateSuppressionService;
   questionService: QuestionGenerationService;
+  intelligenceService: MeetingIntelligenceService;
   transcriptionService: TranscriptionService;
 }
 
@@ -45,6 +47,10 @@ export function createApp(options: CreateAppOptions = {}): AppContainer {
     evidenceService,
     duplicateService,
     scopeService,
+  });
+  const intelligenceService = new MeetingIntelligenceService({
+    hfService,
+    evidenceService,
   });
   const transcriptionService = new TranscriptionService({
     env,
@@ -79,6 +85,7 @@ export function createApp(options: CreateAppOptions = {}): AppContainer {
       hfService,
       scopeService,
       questionService,
+      intelligenceService,
       transcriptionService,
     })
   );
@@ -91,6 +98,7 @@ export function createApp(options: CreateAppOptions = {}): AppContainer {
     evidenceService,
     duplicateService,
     questionService,
+    intelligenceService,
     transcriptionService,
   };
 }

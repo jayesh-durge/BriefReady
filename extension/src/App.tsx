@@ -27,17 +27,20 @@ type ScopeField = 'deadline' | 'deliverables' | 'pages' | 'content_owner' | 'bud
 interface Evidence { quote: string; transcriptSegmentId?: string }
 interface Question { id: string; question: string; relatedField: ScopeField; priority: 'high' | 'medium' | 'low'; evidence: Evidence | null; status: 'open' | 'resolved' | 'suppressed' }
 interface Decision { id: string; field: ScopeField; value: string; evidence: Evidence; status: 'pending_approval' | 'approved' | 'rejected' | 'unresolved'; conflictReason: string | null }
-interface Segment { id: string; sequence: number; speaker: string; text: string; isFinal: boolean; receivedAt: string }
+interface Segment { id: string; sequence: number; speaker: string; text: string; isFinal: boolean; confidence?: number | null; receivedAt: string }
+interface ActionItem { id: string; description: string; owner: string; deadline: string; status: string; evidenceStatus: string }
 interface ScopeItem { field: ScopeField; label: string; status: string; reason: string }
 interface Session {
   id: string;
   consentConfirmed: boolean;
+  language?: string;
   status: string;
   sttStatus: string;
   transcriptSegments: Segment[];
   interimTranscript: string | null;
   questions: Question[];
   proposedDecisions: Decision[];
+  actionItems?: ActionItem[];
   openScopeDecisions: ScopeItem[];
   brief: { projectName: string; confirmedDeliverables: string[] };
   lastError: string | null;
@@ -102,6 +105,7 @@ function App() {
   const [apiDraft, setApiDraft] = useState(DEFAULT_API);
   const [session, setSession] = useState<Session | null>(null);
   const [projectName, setProjectName] = useState('');
+  const [language, setLanguage] = useState('en-US');
   const [consentChecked, setConsentChecked] = useState(false);
   const [consentSaving, setConsentSaving] = useState(false);
   const [listening, setListening] = useState(false);
@@ -209,7 +213,7 @@ function App() {
       if (!activeSession) {
         const created = await apiRequest<{ session: Session }>('/sessions', {
           method: 'POST',
-          body: JSON.stringify({ sourceType: 'live_meet', projectName: projectName.trim() || undefined }),
+          body: JSON.stringify({ sourceType: 'live_meet', projectName: projectName.trim() || undefined, language }),
         });
         activeSession = created.session;
       }
@@ -230,7 +234,7 @@ function App() {
   async function createFreshSession() {
     const result = await apiRequest<{ session: Session }>('/sessions', {
       method: 'POST',
-      body: JSON.stringify({ sourceType: 'live_meet', projectName: projectName.trim() || undefined }),
+      body: JSON.stringify({ sourceType: 'live_meet', projectName: projectName.trim() || undefined, language }),
     });
     applySession(result.session);
     setConnectionStatus('idle');
@@ -426,9 +430,18 @@ function App() {
       <main className="panel-content">
         <section className="session-heading">
           <div className="overline"><span /> LIVE SCOPE SESSION</div>
-          {session ? <><h1>{session.brief.projectName || projectName || 'Meet discovery'}</h1><p className="session-id">SESSION {session.id.slice(0, 8).toUpperCase()}</p></> : <>
+          {session ? <><h1>{session.brief.projectName || projectName || 'Meet discovery'}</h1><p className="session-id">SESSION {session.id.slice(0, 8).toUpperCase()} · {session.language ?? language}</p></> : <>
             <label className="sr-only" htmlFor="project-name">Project name</label>
             <input id="project-name" className="project-name" placeholder="Name this discovery call" value={projectName} onChange={(event) => setProjectName(event.target.value)} />
+            <label className="sr-only" htmlFor="meet-lang">Transcription language</label>
+            <select id="meet-lang" className="project-name" value={language} onChange={(e) => setLanguage(e.target.value)}>
+              <option value="en-US">English (US)</option>
+              <option value="en-GB">English (UK)</option>
+              <option value="multi">Multilingual (Auto)</option>
+              <option value="hi">Hindi</option>
+              <option value="es">Spanish</option>
+              <option value="fr">French</option>
+            </select>
             <p className="session-id">READY WHEN YOU ARE</p>
           </>}
         </section>
@@ -461,7 +474,7 @@ function App() {
 
         <section className="panel-section transcript-section">
           <div className="section-heading"><div><span className="section-symbol"><MessageSquareText size={15} /></span><h2>Transcript</h2></div><span>{session?.transcriptSegments.length ?? 0}</span></div>
-          {segments.length ? <div className="segment-list">{segments.map((segment) => <article className="segment" key={segment.id}><div><span className="speaker-mark" />{segment.speaker}<time>{formatTime(segment.receivedAt)}</time></div><p>{segment.text}</p></article>)}</div> : <div className="panel-empty"><MicOff size={16} /><span>Finalized speech will appear here.</span></div>}
+          {segments.length ? <div className="segment-list">{segments.map((segment) => <article className="segment" key={segment.id}><div><span className="speaker-mark" />{segment.speaker}{typeof segment.confidence === 'number' && segment.confidence < 0.75 && <small> ({Math.round(segment.confidence * 100)}%)</small>}<time>{formatTime(segment.receivedAt)}</time></div><p>{segment.text}</p></article>)}</div> : <div className="panel-empty"><MicOff size={16} /><span>Finalized speech will appear here.</span></div>}
         </section>
 
         <section className="panel-section questions-section">

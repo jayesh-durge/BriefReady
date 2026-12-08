@@ -198,11 +198,15 @@ test('Lifecycle — failed connect cleans up stream, repeated start/stop are saf
 
 test('Lifecycle — reconnectStream preserves monotonic segment sequence and avoids duplicate listeners', async () => {
   const clients: MockStreamingClient[] = [];
+  const phrases = [
+    'We need a website with five pages.',
+    'And we want to launch by 18 January.',
+  ];
   const container = createApp({
     env: makeTestEnv(),
     fetchFn: emptyHfFetch,
     transcriptionClientFactory: () => {
-      const c = new MockStreamingClient();
+      const c = new MockStreamingClient(phrases[clients.length] ?? phrases[1]);
       clients.push(c);
       return c;
     },

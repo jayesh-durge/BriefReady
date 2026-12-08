@@ -1,6 +1,11 @@
 import { AppEnv, sanitizeErrorMessage } from '../config/env.js';
-import { AiAnalysisOutput, AiAnalysisOutputSchema } from '../schemas/aiSchemas.js';
-import { OpenScopeDecision, TranscriptSegment } from '../types/domain.js';
+import {
+  AiAnalysisOutput,
+  AiAnalysisOutputSchema,
+  AskMeetingOutput,
+  AskMeetingOutputSchema,
+} from '../schemas/aiSchemas.js';
+import { OpenScopeDecision, ScopeSession, TranscriptSegment } from '../types/domain.js';
 
 export class AiServiceError extends Error {
   public readonly statusCode: number;
@@ -70,6 +75,100 @@ export class HuggingFaceService {
     const systemPrompt = this.buildSystemPrompt();
     const userPrompt = this.buildUserPrompt(input);
 
+    // Attempt once, and perform at most 1 controlled retry if the model emits invalid JSON / Zod schema mismatch.
+    let lastValidationError: AiValidationError | null = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const messages =
+        attempt === 0
+          ? [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ]
+          : [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+              {
+                role: 'user',
+                content:
+                  `Your previous response failed JSON/schema validation (${lastValidationError?.message}). ` +
+                  'Return ONLY valid JSON matching { "items": [...] } with exact transcript quotes.',
+              },
+            ];
+
+      const rawContent = await this.callChatCompletion(messages, 1200);
+      try {
+        const parsedJson = this.parseJsonContent(rawContent);
+        const validated = AiAnalysisOutputSchema.safeParse(parsedJson);
+        if (!validated.success) {
+          throw new AiValidationError(
+            `Hugging Face structured output failed Zod validation: ${validated.error.issues
+              .map((i) => `${i.path.join('.')}: ${i.message}`)
+              .join('; ')}`
+          );
+        }
+        return validated.data;
+      } catch (err) {
+        if (err instanceof AiValidationError) {
+          lastValidationError = err;
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw lastValidationError ?? new AiValidationError('AI output failed validation after retry.');
+  }
+
+  public async answerMeetingQuestion(
+    question: string,
+    session: ScopeSession
+  ): Promise<AskMeetingOutput> {
+    if (!this.isConfigured()) {
+      throw new AiServiceError(
+        'Hugging Face API token is not configured on the backend (HF_API_TOKEN).',
+        { statusCode: 503, retryable: false, code: 'HF_NOT_CONFIGURED' }
+      );
+    }
+
+    const systemPrompt = [
+      'You are BriefReady Live, answering a user question strictly from the meeting transcript and approved brief.',
+      'Return strictly valid JSON: { "answer": string, "grounded": boolean, "evidence": [{ "quote": string, "transcriptSegmentId": string }] }.',
+      'RULES:',
+      '1. Never invent facts, owners, deadlines, or decisions not explicitly present in the transcript.',
+      '2. Every quote in evidence MUST be an exact verbatim substring from finalizedSegments.',
+      '3. If the transcript does not contain enough information to answer, set grounded=false and answer: "The transcript does not contain enough information to answer this."',
+    ].join('\n');
+
+    const userPrompt = JSON.stringify({
+      question,
+      finalizedSegments: session.transcriptSegments
+        .filter((s) => s.isFinal)
+        .map((s) => ({ id: s.id, speaker: s.speaker, text: s.text, timestamp: s.receivedAt })),
+      approvedBrief: session.brief,
+      proposedDecisions: session.proposedDecisions,
+      actionItems: session.actionItems,
+    });
+
+    const rawContent = await this.callChatCompletion(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      600
+    );
+
+    const parsedJson = this.parseJsonContent(rawContent);
+    const validated = AskMeetingOutputSchema.safeParse(parsedJson);
+    if (!validated.success) {
+      throw new AiValidationError('Ask-your-meeting response failed Zod validation.');
+    }
+    return validated.data;
+  }
+
+  private async callChatCompletion(
+    messages: Array<{ role: string; content: string }>,
+    maxTokens: number
+  ): Promise<string> {
     let response: Response;
     try {
       response = await this.fetchFn(this.env.HF_API_URL, {
@@ -81,12 +180,9 @@ export class HuggingFaceService {
         body: JSON.stringify({
           model: this.env.HF_MODEL,
           temperature: 0.1,
-          max_tokens: 900,
+          max_tokens: maxTokens,
           response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
+          messages,
         }),
         signal: AbortSignal.timeout(this.env.HF_TIMEOUT_MS),
       });
@@ -132,19 +228,7 @@ export class HuggingFaceService {
       throw new AiValidationError('Hugging Face API returned non-JSON HTTP response.');
     }
 
-    const rawContent = this.extractAssistantContent(payload);
-    const parsedJson = this.parseJsonContent(rawContent);
-    const validated = AiAnalysisOutputSchema.safeParse(parsedJson);
-
-    if (!validated.success) {
-      throw new AiValidationError(
-        `Hugging Face structured output failed Zod validation: ${validated.error.issues
-          .map((i) => `${i.path.join('.')}: ${i.message}`)
-          .join('; ')}`
-      );
-    }
-
-    return validated.data;
+    return this.extractAssistantContent(payload);
   }
 
   private extractAssistantContent(payload: unknown): string {
@@ -179,24 +263,33 @@ export class HuggingFaceService {
 
   private buildSystemPrompt(): string {
     return [
-      'You are BriefReady Live, an assistant helping freelancers clarify project scope during client calls.',
+      'You are BriefReady Live, an AI meeting intelligence assistant helping freelancers clarify project scope during client calls.',
       'Analyze ONLY the provided finalized transcript segments and open scope decisions.',
-      'Return strictly valid JSON with shape: { "items": [ ... ] }.',
-      'Each item must follow:',
+      'Return strictly valid JSON with shape:',
       '{',
-      '  "question": string | null,',
-      '  "relatedField": "deadline" | "deliverables" | "pages" | "content_owner" | "budget" | "tech_stack" | "design_style" | "integrations" | "target_audience" | "other",',
-      '  "priority": "high" | "medium" | "low",',
-      '  "evidence": { "quote": string, "transcriptSegmentId": string },',
-      '  "proposedDecision": { "field": <same enum>, "value": string } | null,',
-      '  "status": "pending_approval" | "unresolved"',
+      '  "items": [',
+      '    {',
+      '      "question": string | null,',
+      '      "relatedField": "deadline" | "deliverables" | "pages" | "content_owner" | "budget" | "tech_stack" | "design_style" | "integrations" | "target_audience" | "other",',
+      '      "priority": "high" | "medium" | "low",',
+      '      "evidence": { "quote": string, "transcriptSegmentId": string },',
+      '      "proposedDecision": { "field": <same enum>, "value": string } | null,',
+      '      "status": "pending_approval" | "unresolved"',
+      '    }',
+      '  ],',
+      '  "executiveSummary": string,',
+      '  "topics": string[],',
+      '  "discussionPoints": [{ "topic": string, "summary": string, "evidence": { "quote": string, "transcriptSegmentId": string } }],',
+      '  "actionItems": [{ "description": string, "owner": string | null, "deadline": string | null, "priority": "high"|"medium"|"low", "evidence": { "quote": string, "transcriptSegmentId": string } }],',
+      '  "risksAndBlockers": [{ "description": string, "severity": "high"|"medium"|"low", "evidence": { "quote": string, "transcriptSegmentId": string } }]',
       '}',
-      'CRITICAL RULES:',
-      '1. Never invent concrete dates, budgets, page counts, or deliverables not explicitly stated.',
-      '2. If a statement is vague (e.g., "launch quickly", "make it modern"), set proposedDecision to null, status to "unresolved", and ask a concise clarification question.',
-      '3. evidence.quote MUST be an exact verbatim substring from one of the finalized transcript segments, paired with its transcriptSegmentId.',
-      '4. Do not repeat questions already listed in existingOpenQuestions.',
-      '5. Prioritize high-impact missing or unclear items such as launch deadlines, content ownership, and deliverables.',
+      'CRITICAL ACCURACY RULES:',
+      '1. Never invent decisions, action items, owners, or deadlines not explicitly stated in the transcript.',
+      '2. If an action item has no explicit owner, set owner to "Unassigned" (or null). If no deadline is mentioned, set deadline to "No deadline mentioned" (or null).',
+      '3. If a statement is vague (e.g., "launch quickly", "make it modern"), set proposedDecision to null, status to "unresolved", and ask a concise clarification question.',
+      '4. Every evidence.quote MUST be an exact verbatim substring from the finalized transcript segments, paired with its transcriptSegmentId.',
+      '5. Do not repeat questions already listed in existingOpenQuestions.',
+      '6. Prioritize high-impact missing or unclear items such as launch deadlines, content ownership, and deliverables.',
     ].join('\n');
   }
 

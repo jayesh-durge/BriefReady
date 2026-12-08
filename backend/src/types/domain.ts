@@ -32,13 +32,19 @@ export type SttConnectionStatus =
   | 'closed'
   | 'error';
 
+export type EvidenceStatus = 'verified' | 'unverified';
+
 export interface TranscriptSegment {
   id: string;
   sessionId: string;
   sequence: number;
   speaker: string;
+  rawText: string;
   text: string;
   isFinal: boolean;
+  confidence: number | null;
+  speechFinal?: boolean;
+  language?: string;
   receivedAt: string;
   processedForAi: boolean;
 }
@@ -46,6 +52,7 @@ export interface TranscriptSegment {
 export interface SourceEvidence {
   quote: string;
   transcriptSegmentId: string;
+  timestamp?: string;
 }
 
 export interface ClarificationQuestion {
@@ -70,6 +77,90 @@ export interface ProposedDecision {
   conflictReason: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type ActionItemStatus = 'pending' | 'in_progress' | 'completed';
+
+export interface ActionItem {
+  id: string;
+  sessionId: string;
+  description: string;
+  owner: string;
+  deadline: string;
+  priority: QuestionPriority;
+  status: ActionItemStatus;
+  evidence: SourceEvidence;
+  evidenceStatus: EvidenceStatus;
+  timestamp: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DiscussionPoint {
+  id: string;
+  topic: string;
+  summary: string;
+  evidence: SourceEvidence;
+  evidenceStatus: EvidenceStatus;
+  timestamp: string;
+}
+
+export interface RiskItem {
+  id: string;
+  description: string;
+  severity: QuestionPriority;
+  evidence: SourceEvidence;
+  evidenceStatus: EvidenceStatus;
+}
+
+export interface MeetingBriefIntelligence {
+  executiveSummary: string;
+  discussionPoints: DiscussionPoint[];
+  risksAndBlockers: RiskItem[];
+  topics: string[];
+  updatedAt: string;
+}
+
+export interface TimelineEvent {
+  id: string;
+  type: 'topic' | 'decision' | 'action_item' | 'question' | 'transition';
+  title: string;
+  detail: string;
+  timestamp: string;
+  transcriptSegmentId: string | null;
+  status: string;
+}
+
+export interface MeetingScorecard {
+  actionItemsTotal: number;
+  actionItemsCompleted: number;
+  actionItemsUnassigned: number;
+  actionItemCompletionPct: number;
+  decisionsCaptured: number;
+  decisionsApproved: number;
+  decisionsPendingOrUnresolved: number;
+  unresolvedQuestions: number;
+  totalQuestions: number;
+  verifiedEvidenceRatePct: number;
+  speakerDistribution: Array<{ speaker: string; segments: number; sharePct: number }>;
+  topicDistribution: Array<{ topic: string; count: number }>;
+  formulas: Record<string, string>;
+}
+
+export interface AskMeetingResponse {
+  question: string;
+  answer: string;
+  grounded: boolean;
+  evidence: SourceEvidence[];
+}
+
+export interface FollowUpDraft {
+  followUpEmail: string;
+  meetingRecap: string;
+  taskListMarkdown: string;
+  professionalSummary: string;
+  nextMeetingAgenda: string;
+  generatedAt: string;
 }
 
 export interface OpenScopeDecision {
@@ -99,6 +190,8 @@ export interface ScopeSession {
   id: string;
   sourceType: SessionSourceType;
   consentConfirmed: boolean;
+  language: string;
+  vocabularyHints: string[];
   status: SessionStatus;
   sttStatus: SttConnectionStatus;
   transcriptSegments: TranscriptSegment[];
@@ -106,6 +199,9 @@ export interface ScopeSession {
   questions: ClarificationQuestion[];
   proposedDecisions: ProposedDecision[];
   openScopeDecisions: OpenScopeDecision[];
+  actionItems: ActionItem[];
+  intelligence: MeetingBriefIntelligence;
+  timeline: TimelineEvent[];
   brief: ProjectBrief;
   lastError: string | null;
   createdAt: string;
@@ -124,5 +220,6 @@ export interface AiProcessingReport {
   addedQuestions: ClarificationQuestion[];
   suppressedQuestionsCount: number;
   addedDecisions: ProposedDecision[];
+  addedActionItems: ActionItem[];
   rejectedProposals: RejectedProposal[];
 }

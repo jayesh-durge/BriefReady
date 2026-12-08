@@ -9,6 +9,9 @@ export interface TranscriptUpdateEvent {
   text: string;
   isFinal: boolean;
   speaker?: string;
+  confidence?: number | null;
+  speechFinal?: boolean;
+  language?: string;
   sequence?: number;
   segmentId?: string;
 }
@@ -17,6 +20,8 @@ export interface StreamingClientHandlers {
   onTranscript: (update: TranscriptUpdateEvent) => void;
   onDisconnected: (reason: string) => void;
   onError: (error: Error) => void;
+  language?: string;
+  vocabularyHints?: string[];
 }
 
 export interface StreamingTranscriptionClient {
@@ -40,13 +45,34 @@ export class DeepgramStreamingClient implements StreamingTranscriptionClient {
     this.env = env;
   }
 
-  public buildListenUrl(): string {
-    return (
-      `wss://api.deepgram.com/v1/listen?model=${encodeURIComponent(this.env.DEEPGRAM_MODEL)}` +
-      `&language=${encodeURIComponent(this.env.DEEPGRAM_LANGUAGE)}` +
-      '&encoding=linear16&sample_rate=16000&channels=1' +
-      '&interim_results=true&endpointing=300&smart_format=true'
-    );
+  public buildListenUrl(options?: {
+    language?: string;
+    vocabularyHints?: string[];
+  }): string {
+    const language = options?.language?.trim() || this.env.DEEPGRAM_LANGUAGE;
+    const params = new URLSearchParams({
+      model: this.env.DEEPGRAM_MODEL,
+      language,
+      encoding: 'linear16',
+      sample_rate: '16000',
+      channels: '1',
+      interim_results: 'true',
+      endpointing: '300',
+      utterance_end_ms: '1000',
+      vad_events: 'true',
+      smart_format: 'true',
+      punctuate: 'true',
+      diarize: 'true',
+    });
+
+    for (const hint of options?.vocabularyHints ?? []) {
+      const clean = hint.trim();
+      if (clean) {
+        params.append('keyterm', clean);
+      }
+    }
+
+    return `wss://api.deepgram.com/v1/listen?${params.toString()}`;
   }
 
   public async connect(handlers: StreamingClientHandlers): Promise<void> {
@@ -57,7 +83,10 @@ export class DeepgramStreamingClient implements StreamingTranscriptionClient {
     }
 
     this.closedIntentionally = false;
-    const url = this.buildListenUrl();
+    const url = this.buildListenUrl({
+      language: handlers.language,
+      vocabularyHints: handlers.vocabularyHints,
+    });
 
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(url, {
@@ -81,17 +110,34 @@ export class DeepgramStreamingClient implements StreamingTranscriptionClient {
           const parsed = JSON.parse(data.toString('utf8')) as {
             type?: string;
             is_final?: boolean;
-            channel?: { alternatives?: Array<{ transcript?: string }> };
+            speech_final?: boolean;
+            channel?: {
+              detected_language?: string;
+              alternatives?: Array<{
+                transcript?: string;
+                confidence?: number;
+                words?: Array<{ speaker?: number }>;
+              }>;
+            };
           };
 
-          const transcript = parsed.channel?.alternatives?.[0]?.transcript?.trim();
+          const alternative = parsed.channel?.alternatives?.[0];
+          const transcript = alternative?.transcript?.trim();
           if (!transcript) return;
 
           const isFinal = Boolean(parsed.is_final);
+          const rawSpeaker = alternative?.words?.[0]?.speaker;
+          const speaker =
+            typeof rawSpeaker === 'number' ? `Speaker ${rawSpeaker + 1}` : 'Client';
+
           handlers.onTranscript({
             text: transcript,
             isFinal,
-            speaker: 'Client',
+            speaker,
+            confidence:
+              typeof alternative?.confidence === 'number' ? alternative.confidence : null,
+            speechFinal: Boolean(parsed.speech_final),
+            language: parsed.channel?.detected_language,
           });
         } catch (err) {
           handlers.onError(err instanceof Error ? err : new Error(String(err)));
@@ -134,7 +180,6 @@ export class DeepgramStreamingClient implements StreamingTranscriptionClient {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
       return;
     }
-    // Respect WebSocket backpressure so raw audio is never buffered unboundedly.
     if (this.socket.bufferedAmount > MAX_WS_BUFFERED_BYTES) {
       return;
     }
@@ -169,7 +214,7 @@ export class DeepgramStreamingClient implements StreamingTranscriptionClient {
         try {
           ws.send(JSON.stringify({ type: 'KeepAlive' }));
         } catch {
-          // Ignore keepalive send errors; close/error handlers handle drops.
+          // Ignore keepalive send errors
         }
       }
     }, DEEPGRAM_KEEPALIVE_MS);
@@ -187,7 +232,12 @@ export class DeepgramStreamingClient implements StreamingTranscriptionClient {
 export class MockStreamingClient implements StreamingTranscriptionClient {
   public closed = false;
   public audioChunksReceived = 0;
+  private readonly simulatedFinalText: string;
   private handlers: StreamingClientHandlers | null = null;
+
+  constructor(simulatedFinalText = 'We need a website with five pages.') {
+    this.simulatedFinalText = simulatedFinalText;
+  }
 
   public async connect(handlers: StreamingClientHandlers): Promise<void> {
     this.handlers = handlers;
@@ -206,12 +256,15 @@ export class MockStreamingClient implements StreamingTranscriptionClient {
         text: 'We need a website',
         isFinal: false,
         speaker: 'Client',
+        confidence: 0.89,
       });
     } else if (this.audioChunksReceived === 2) {
       this.handlers.onTranscript({
-        text: 'We need a website with five pages.',
+        text: this.simulatedFinalText,
         isFinal: true,
         speaker: 'Client',
+        confidence: 0.96,
+        speechFinal: true,
       });
     }
   }
@@ -279,6 +332,8 @@ export class TranscriptionService extends EventEmitter {
 
     try {
       await client.connect({
+        language: session.language,
+        vocabularyHints: session.vocabularyHints,
         onTranscript: (update) => {
           this.handleIncomingTranscript(sessionId, update);
         },
@@ -328,14 +383,9 @@ export class TranscriptionService extends EventEmitter {
     if (!client) {
       throw new Error('Transcription stream is not active for this session.');
     }
-    // Forward immediately without storing or logging raw audio buffers.
     client.sendAudio(chunk);
   }
 
-  /**
-   * Manual bounded reconnection: cleans up any previous stream, verifies consent
-   * and session state, and opens a single fresh stream without infinite retry loops.
-   */
   public async reconnectStream(sessionId: string): Promise<SttConnectionStatus> {
     const session = this.scopeService.getSession(sessionId);
     if (!session.consentConfirmed) {
@@ -372,10 +422,6 @@ export class TranscriptionService extends EventEmitter {
     }
   }
 
-  /**
-   * Handles incoming partial/finalized transcript updates from the STT provider.
-   * Only finalized segments are serialized and sent to the AI pipeline.
-   */
   public handleIncomingTranscript(sessionId: string, update: TranscriptUpdateEvent): void {
     let session;
     try {
@@ -393,13 +439,18 @@ export class TranscriptionService extends EventEmitter {
       sequence: update.sequence,
       speaker: update.speaker,
       text: update.text,
+      rawText: update.text,
       isFinal: update.isFinal,
+      confidence: update.confidence,
+      speechFinal: update.speechFinal,
+      language: update.language,
     });
 
     if (!update.isFinal) {
       this.emit('sessionEvent', sessionId, {
         type: 'transcript.interim',
         text: update.text,
+        confidence: update.confidence ?? null,
       });
       return;
     }
@@ -413,7 +464,6 @@ export class TranscriptionService extends EventEmitter {
       segment,
     });
 
-    // Serialize AI processing per session to preserve ordering under delayed/rapid segments.
     const previous = this.processingChains.get(sessionId) ?? Promise.resolve();
     const next = previous
       .then(async () => {

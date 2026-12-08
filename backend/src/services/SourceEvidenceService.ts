@@ -187,6 +187,7 @@ export class SourceEvidenceService {
           evidence: {
             quote: trimmedQuote,
             transcriptSegmentId: segment.id,
+            timestamp: segment.receivedAt,
           },
           matchedSegmentText: segment.text,
         };
