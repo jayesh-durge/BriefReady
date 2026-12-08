@@ -108,6 +108,9 @@ test('Deepgram Provider — builds expected listen URL with required query param
   assert.equal(url.origin, 'wss://api.deepgram.com');
   assert.equal(url.pathname, '/v1/listen');
   assert.equal(url.searchParams.get('model'), 'nova-3');
+  assert.equal(url.searchParams.get('encoding'), 'linear16');
+  assert.equal(url.searchParams.get('sample_rate'), '16000');
+  assert.equal(url.searchParams.get('channels'), '1');
   assert.equal(url.searchParams.get('interim_results'), 'true');
   assert.equal(url.searchParams.get('endpointing'), '300');
   assert.equal(url.searchParams.get('smart_format'), 'true');

@@ -44,6 +44,7 @@ export class DeepgramStreamingClient implements StreamingTranscriptionClient {
     return (
       `wss://api.deepgram.com/v1/listen?model=${encodeURIComponent(this.env.DEEPGRAM_MODEL)}` +
       `&language=${encodeURIComponent(this.env.DEEPGRAM_LANGUAGE)}` +
+      '&encoding=linear16&sample_rate=16000&channels=1' +
       '&interim_results=true&endpointing=300&smart_format=true'
     );
   }

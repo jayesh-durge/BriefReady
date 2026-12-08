@@ -4,7 +4,7 @@
 
 **Team:** Epoch Zero  
 **Repository:** [https://github.com/jayesh-durge/BriefReady](https://github.com/jayesh-durge/BriefReady)  
-**Repository Status:** Backend (`backend/`), AI/Validation Pipeline, Live STT Adapter & Reliability Tests Implemented (`kamal/backend-ai`); Frontend & Chrome Extension Planned
+**Repository Status:** Backend (`backend/`), AI/Validation Pipeline, Live STT Adapter, Reliability Tests, React Web App (`frontend/`), and Google Meet Side Panel (`extension/`) Implemented
 
 ---
 
@@ -39,7 +39,7 @@
 During client discovery calls or initial project chats, clients often describe what they want in high-level, ambiguous terms. BriefReady Live aims to listen to live meetings (with explicit participant permission) or review pasted client requests, surface high-impact clarification questions while the client is still on the call, verify every AI suggestion against exact transcript quotes, and require explicit freelancer approval before updating the official project brief.
 
 > [!NOTE]
-> **Repository Truth Notice:** The **Node.js + TypeScript backend** (`backend/`), including Hugging Face LLM integration, `Zod` validation, source evidence verification, duplicate suppression, streaming Speech-to-Text (`Deepgram` + `mock`), REST/WebSocket APIs, and 13 automated reliability tests, is implemented and verified. The **React/Vite frontend** and **Google Meet Chrome Extension** remain planned and are not yet committed.
+> **Repository Truth Notice:** The **Node.js + TypeScript backend** (`backend/`), including Hugging Face LLM integration, `Zod` validation, source evidence verification, duplicate suppression, streaming Speech-to-Text (`Deepgram` + `mock`), REST/WebSocket APIs, and automated reliability tests, is implemented and verified. The **React/Vite web app** (`frontend/`) supports pasted-request review, evidence-backed questions, decision approval, and brief editing. The **Chrome MV3 side panel** (`extension/`) supports consent-gated Meet tab audio capture, live transcript review, and decision approval.
 
 ---
 
@@ -83,14 +83,14 @@ BriefReady Live helps freelancers **clarify scope in real time during client cal
 
 | Feature | Description | Status |
 | --- | --- | --- |
-| **Google Meet Chrome Extension** | Side panel interface inside Google Meet to capture audio after consent and display live transcript segments, questions, and scope status during calls. | Planned |
-| **Frontend Web App** | React + Vite + TypeScript UI for pasted client-request review, transcript/evidence display, editable project brief, and deliverables checklist. | Planned |
+| **Google Meet Chrome Extension** | Side panel interface inside Google Meet to capture audio after consent and display live transcript segments, questions, and scope status during calls. | Implemented (`extension/`) |
+| **Frontend Web App** | React + Vite + TypeScript UI for pasted client-request review, transcript/evidence display, editable project brief, and deliverables checklist. | Implemented (`frontend/`) |
 
 ---
 
 ## 5. System Architecture
 
-The **Backend & AI Pipeline** (`backend/`) is implemented; the **Client Layer** (React Web App and Google Meet Chrome Extension) is planned. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/BACKEND_API.md](docs/BACKEND_API.md) for details.
+The **Backend & AI Pipeline** (`backend/`), **React Web App** (`frontend/`), and **Google Meet Chrome Side Panel** (`extension/`) are implemented. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/BACKEND_API.md](docs/BACKEND_API.md) for details.
 
 ```mermaid
 flowchart LR
@@ -142,8 +142,8 @@ The planned end-to-end workflow during a live client call:
 
 | Layer | Technology | Purpose | Repo Status |
 | --- | --- | --- | --- |
-| **Frontend Web App** | React, Vite, TypeScript | Pasted client-request review UI, transcript/evidence viewer, editable project brief, and deliverables checklist. | Planned |
-| **Browser Extension** | Chrome Extension (Google Meet Side Panel) | In-call companion interface for consent, live transcript segments, and clarification prompts. | Planned |
+| **Frontend Web App** | React, Vite, TypeScript | Pasted client-request review UI, transcript/evidence viewer, editable project brief, and deliverables checklist. | **Implemented** (`frontend/`) |
+| **Browser Extension** | Chrome Extension Manifest V3 | Google Meet side panel for consent, tab audio transcription, live questions/evidence, and freelancer decisions. | **Implemented** (`extension/`) |
 | **Backend Runtime** | Node.js, TypeScript, Express, `ws` | Session management, REST APIs, WebSocket audio streaming, and AI orchestration. | **Implemented** (`backend/`) |
 | **AI / LLM** | Hugging Face Inference Providers (`router.huggingface.co/v1`) | Context-aware clarification question generation and structured scope decision proposals (`HF_MODEL`, default `Qwen/Qwen2.5-7B-Instruct`). | **Implemented** (`backend/`) |
 | **Live Transcription** | Deepgram Streaming WebSocket (`nova-3`) + `mock` | Real-time streaming transcription returning interim and finalized segments (`is_final`). | **Implemented** (`backend/`) |
@@ -183,6 +183,23 @@ BriefReady/
 │       │   └── domain.ts
 │       └── ws/
 │           └── transcriptionWs.ts
+├── extension/
+│   ├── package.json
+│   ├── public/
+│   │   ├── background.js
+│   │   └── manifest.json
+│   └── src/
+│       ├── App.tsx
+│       ├── main.tsx
+│       └── styles.css
+├── frontend/
+│   ├── package.json
+│   ├── index.html
+│   ├── vite.config.ts
+│   └── src/
+│       ├── App.tsx
+│       ├── main.tsx
+│       └── styles.css
 └── docs/
     ├── ARCHITECTURE.md
     ├── BACKEND_API.md
@@ -193,6 +210,7 @@ BriefReady/
 | Path | Description |
 | --- | --- |
 | `backend/` | Node.js + TypeScript backend, Hugging Face LLM integration, `Zod` schemas, source evidence verification, duplicate suppression, streaming STT, and reliability tests. |
+| `extension/` | Chrome Manifest V3 Google Meet side panel with consent confirmation, tab audio capture, and live session review. |
 | [docs/BACKEND_API.md](docs/BACKEND_API.md) | Complete backend setup, environment variables, Hugging Face & Deepgram integration details, REST/WebSocket contracts, and test guide. |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture breakdown, data flows, and validation rules. |
 | [docs/TEAM_WORK_DISTRIBUTION.md](docs/TEAM_WORK_DISTRIBUTION.md) | Individual responsibilities, feature ownership matrix, coordination plan, and tasks. |
@@ -221,7 +239,27 @@ npm run build
 npm start
 ```
 
-> **Frontend & Chrome Extension Setup:** Frontend and Chrome Extension packages have not been committed yet; their install and build commands will be added here once scaffolded.
+### Start the Web App
+
+In a second terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. The app connects to `http://localhost:4000/api` by default; change the backend API URL from **Connection settings** when needed. Hugging Face and transcription provider credentials remain backend-only.
+
+### Build and Load the Chrome Extension
+
+```bash
+cd extension
+npm install
+npm run build
+```
+
+In Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `extension/dist`. Open a Google Meet tab and click the BriefReady toolbar icon to open the side panel. Configure the backend URL in the panel if it is not `http://localhost:4000/api`, then confirm participant consent before starting capture. Live Deepgram transcription also requires `DEEPGRAM_API_KEY` in the backend environment; Hugging Face analysis requires `HF_API_TOKEN`.
 
 ---
 
